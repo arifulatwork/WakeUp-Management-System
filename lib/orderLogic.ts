@@ -177,6 +177,11 @@ export async function cleanProduct(b: any, partial: boolean): Promise<{ data?: R
     const raw = String(b.country ?? "").trim();
     if (raw && !cleanCountry(raw)) return { error: "invalid country" };
     data.country = raw ? cleanCountry(raw) : null;
+    if (data.country) data.excludedCountries = []; // exceptions only make sense for "all countries"
+  }
+  if (has("excludedCountries") && !(data.country)) {
+    const arr = Array.isArray(b.excludedCountries) ? b.excludedCountries : [];
+    data.excludedCountries = Array.from(new Set(arr.map((c: unknown) => cleanCountry(c)).filter((c: string | null): c is string => !!c)));
   }
   if (has("names")) {
     const out: Record<string, string> = {};

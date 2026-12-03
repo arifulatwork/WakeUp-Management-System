@@ -10,7 +10,7 @@ import { S } from "@/components/ui";
 export type Product = {
   id: string; name: string; category: string; unit: string; brand: string | null; standardQty: number;
   dietaryTags: string[]; alternatives: { id: string; name: string; brand?: string; dietaryTags: string[] }[]; active: boolean;
-  names?: Record<string, string>; photo?: string | null; country?: string | null; // name per language, catalogue photo, country (null = all)
+  names?: Record<string, string>; photo?: string | null; country?: string | null; excludedCountries?: string[]; // name per language, catalogue photo, country (null = all)
   perStudent?: boolean; // true: the standard quantity is per student (fruit); false: one group quantity (a pack)
 };
 export type Line = {

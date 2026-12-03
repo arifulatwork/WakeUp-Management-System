@@ -135,8 +135,9 @@ export const productName = (p: { name: string; names?: unknown }, lang: string):
   return typeof n === "string" && n.trim() ? n.trim() : p.name;
 };
 // A product with no country is for everybody; otherwise it must match the group's country.
-export const productInCountry = (p: { country?: string | null }, country?: string | null): boolean =>
-  !p.country || p.country === (country ?? null);
+// `excludedCountries` = "all countries except these": a group of an excluded country never sees the product.
+export const productInCountry = (p: { country?: string | null; excludedCountries?: string[] | null }, country?: string | null): boolean =>
+  (!p.country || p.country === (country ?? null)) && !(country && (p.excludedCountries ?? []).includes(country));
 
 // ---- food categories: the choices in the product editor, and a guess from the product name ----
 export const FOOD_CATEGORIES = [

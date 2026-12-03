@@ -273,7 +273,8 @@ export default function CataloguePage() {
             <tbody>
               {pagedProducts.map((p, i) => {
                 const startsCategory = i === 0 || categoryOf(pagedProducts[i - 1]) !== categoryOf(p); // a heading row before each category
-                const countryLabel = p.country ? countryName(p.country, locale) : tr("All countries");
+                const countryLabel = p.country ? countryName(p.country, locale)
+                  : p.excludedCountries?.length ? `${tr("All countries")} ${tr("except")} ${p.excludedCountries.map((c) => countryName(c, locale)).join(", ")}` : tr("All countries");
                 const translated = Object.entries(p.names ?? {});
                 return (
                   <Fragment key={p.id}>

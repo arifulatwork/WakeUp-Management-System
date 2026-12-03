@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
     list = list.filter((p: any) => productInCountry(p, group?.country));
   } else if (me.role === "coordinator") {
     const countries = (await groupsFor(me)).map((g: any) => g.country);
-    list = list.filter((p: any) => !p.country || countries.includes(p.country));
+    list = list.filter((p: any) => (!p.country && countries.some((c: string | null) => productInCountry(p, c))) || (p.country && countries.includes(p.country)));
   }
   return NextResponse.json(list.map(slimProduct));
 }

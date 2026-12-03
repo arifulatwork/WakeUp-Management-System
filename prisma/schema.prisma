@@ -315,6 +315,7 @@ model Product {
   names       Json     @default("{}")
   photo       String?                     // catalogue photo: an "r2:photos/…" reference (or a small data URL, like the other photos)
   country     String?                     // country code this product is sold in (null = available in every country)
+  excludedCountries String[] @default([])  // only used when country is null: countries that can NOT order this product ("all countries except …")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

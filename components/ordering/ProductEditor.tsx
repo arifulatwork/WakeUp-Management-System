@@ -6,7 +6,7 @@ import { api, saveError } from "@/lib/api";
 import { LANGS, useI18n } from "@/lib/i18n";
 import { PhotoPicker } from "@/components/Photos";
 import { Pills, FormFooter, S } from "@/components/ui";
-import { MAX_QTY, matchCategory, suggestCategory } from "@/lib/ordering";
+import { MAX_QTY, countryOptions, matchCategory, suggestCategory } from "@/lib/ordering";
 import { CountrySelect, Product } from "@/components/ordering/common";
 import { useSession } from "@/lib/useSession";
 
@@ -38,6 +38,8 @@ export default function ProductEditor({ product, dietary, categories, defaultCat
   const [alts, setAlts] = useState(product?.alternatives ?? []);
   const [names, setNames] = useState<Record<string, string>>(product?.names ?? {});
   const [country, setCountry] = useState(product?.country ?? countries?.[0] ?? "");
+  const [excluded, setExcluded] = useState<string[]>(product?.excludedCountries ?? []); // "all countries except …"
+  const toggleExcluded = (c: string) => setExcluded(excluded.includes(c) ? excluded.filter((x) => x !== c) : [...excluded, c]);
   // photo: undefined = unchanged, null = remove, string = newly chosen file
   const [photo, setPhoto] = useState<string | null | undefined>(undefined);
   const photoSrc = photo !== undefined ? photo : product?.photo ?? null;
@@ -48,7 +50,7 @@ export default function ProductEditor({ product, dietary, categories, defaultCat
 
   async function save() {
     setSaving(true); setError("");
-    const body = { name, names, country: country || null, category: category || "General", unit, brand, standardQty, perStudent, dietaryTags: tags, active, alternatives: alts, ...(photo !== undefined ? { photo } : {}) };
+    const body = { name, names, country: country || null, excludedCountries: country ? [] : excluded, category: category || "General", unit, brand, standardQty, perStudent, dietaryTags: tags, active, alternatives: alts, ...(photo !== undefined ? { photo } : {}) };
     try {
       if (product) await api(`/api/products/${product.id}`, "PATCH", body); else await api("/api/products", "POST", body);
       onSaved();
@@ -89,6 +91,20 @@ export default function ProductEditor({ product, dietary, categories, defaultCat
         <label style={S.label}>{tr("Country")}</label>
         <div style={{ maxWidth: 360 }}><CountrySelect value={country} onChange={setCountry} only={countries} firstLabel={countries ? undefined : tr("All countries")} /></div>
         <div style={hint}>{tr("Only groups of this country can order this product. Choose All countries to let every group order it.")}</div>
+        {!country && !countries && (
+          <div style={{ marginBottom: 8 }}>
+            <label style={S.label}>{tr("Except these countries")}</label>
+            <div style={hint}>{tr("Groups of the countries ticked here cannot order this product (e.g. olive oil: Spain and Italy).")}</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {countryOptions(locale).map((c) => (
+                <label key={c.code} style={{ display: "flex", gap: 5, alignItems: "center", fontSize: 12.5, padding: "4px 9px", borderRadius: 999, cursor: "pointer",
+                  border: "1px solid " + (excluded.includes(c.code) ? "#b42318" : "var(--line)"), background: excluded.includes(c.code) ? "#fdecea" : "#fff" }}>
+                  <input type="checkbox" checked={excluded.includes(c.code)} onChange={() => toggleExcluded(c.code)} /> {c.name}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
         <label style={{ ...S.label, display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> {tr("Available to order")}
         </label>
