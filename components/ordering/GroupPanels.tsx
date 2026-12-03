@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { api, saveError } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { Modal, Pills, FormFooter, S } from "@/components/ui";
+import { Modal, Pills, FormFooter, ForceDeleteBox, S } from "@/components/ui";
+import { useSession } from "@/lib/useSession";
 import { PanelCard } from "@/components/PanelShell";
 import { categoryOf, countryName, groupByCategory, MAX_QTY, MAX_QTY_TOTAL, productInCountry, productName, showCode } from "@/lib/ordering";
 import { altLabel, CategoryHeading, CountrySelect, Order, Product, ProductThumb } from "@/components/ordering/common";
@@ -27,6 +28,8 @@ export function GroupCard({ group: g, dietary, canCode, canManage, onChanged, on
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState("");
+  const [forceStudent, setForceStudent] = useState<Student | null>(null);
+  const isSuperAdmin = useSession()?.role === "admin";
   const [limitText, setLimitText] = useState(g.memberLimit != null ? String(g.memberLimit) : "");
   useEffect(() => { setLimitText(g.memberLimit != null ? String(g.memberLimit) : ""); }, [g.memberLimit]);
 
@@ -53,9 +56,12 @@ export function GroupCard({ group: g, dietary, canCode, canManage, onChanged, on
     setStudents((cur) => cur.map((x) => (x.id === s.id ? { ...x, dietary: list } : x)));
     try { await api(`/api/groups/${g.id}/students`, "PATCH", { studentId: s.id, dietary: list }); } catch (e) { setErr(saveError(e, tr)); loadStudents(); }
   }
-  async function removeStudent(s: Student) {
-    try { await api(`/api/groups/${g.id}/students?studentId=${s.id}`, "DELETE"); onChanged(); loadStudents(); }
-    catch (e: any) { setErr(e?.message === "has history" ? tr("This student has approved requests on record, so they can't be removed.") : saveError(e, tr)); }
+  async function removeStudent(s: Student, force = false) {
+    try { await api(`/api/groups/${g.id}/students?studentId=${s.id}${force ? "&force=1" : ""}`, "DELETE"); setForceStudent(null); onChanged(); loadStudents(); }
+    catch (e: any) {
+      if (e?.message === "has history" && isSuperAdmin) setForceStudent(s); // approved requests exist: the Super Admin may still remove
+      else setErr(e?.message === "has history" ? tr("This student has approved requests on record, so they can't be removed.") : saveError(e, tr));
+    }
   }
   const fmtDay = (k?: string | null) => { const [y, m, d] = (k ?? "").split("-").map(Number); return y ? new Date(y, m - 1, d).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" }) : ""; };
   const period = g.startDate || g.endDate ? `${fmtDay(g.startDate) || "…"} → ${fmtDay(g.endDate) || "…"}` : null;
@@ -114,6 +120,11 @@ export function GroupCard({ group: g, dietary, canCode, canManage, onChanged, on
         </div>
       )}
       {err && <p style={{ color: "var(--red)", fontSize: 12.5 }}>{err}</p>}
+      {forceStudent && (
+        <ForceDeleteBox onCancel={() => setForceStudent(null)}
+          message={tr("This student has approved requests on record. Removing them also deletes those requests.")}
+          forceLabel={tr("Remove anyway")} onForce={() => removeStudent(forceStudent, true)} />
+      )}
 
       {open && (
         <div style={{ marginTop: 10 }}>
@@ -150,6 +161,8 @@ export function GroupEditor({ group, coordinators, houses, onClose, onSaved }: {
   const [limitText, setLimitText] = useState(""); // new group only: empty = no limit
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [forceAsk, setForceAsk] = useState(false);
+  const isSuperAdminEd = useSession()?.role === "admin";
   const limitNum = Math.floor(Number(limitText));
   const limitValid = !limitText.trim() || (Number.isInteger(Number(limitText)) && limitNum >= 1 && limitNum <= 200);
   async function save() {
@@ -161,10 +174,14 @@ export function GroupEditor({ group, coordinators, houses, onClose, onSaved }: {
       onSaved();
     } catch (e: any) { setError(e?.status === 409 ? tr("A group with that name already exists.") : saveError(e, tr)); setSaving(false); }
   }
-  async function remove() {
-    setSaving(true);
-    try { await api(`/api/groups/${group!.id}`, "DELETE"); onSaved(); }
-    catch (e: any) { setError(e?.message === "has history" ? tr("This group has requests or orders on record, so it can't be deleted. Switch its code off instead.") : saveError(e, tr)); setSaving(false); }
+  async function remove(force = false) {
+    setSaving(true); setError("");
+    try { await api(`/api/groups/${group!.id}${force ? "?force=1" : ""}`, "DELETE"); onSaved(); }
+    catch (e: any) {
+      if (e?.message === "has history" && isSuperAdminEd) setForceAsk(true); // records exist: the Super Admin may still delete everything
+      else setError(e?.message === "has history" ? tr("This group has requests or orders on record, so it can't be deleted. Switch its code off instead.") : saveError(e, tr));
+      setSaving(false);
+    }
   }
   return (
     <Modal title={group ? tr("Edit group") : tr("Add group")} onClose={onClose}>
@@ -197,8 +214,14 @@ export function GroupEditor({ group, coordinators, houses, onClose, onSaved }: {
           <div style={{ fontSize: 11.5, color: "var(--ink-soft)", marginTop: 4 }}>{tr("Only this many students can join and order.")}</div>
         </>
       )}
-      <FormFooter saving={saving} canSave={!!name.trim() && limitValid && datesOk} onSave={save} onClose={onClose} onDelete={group ? remove : undefined} error={error}
-        confirmText={tr("Delete this group and its students? This cannot be undone.")} />
+      {forceAsk ? (
+        <ForceDeleteBox saving={saving} onCancel={() => setForceAsk(false)}
+          message={tr("This group has requests or orders on record. Deleting it also deletes all of them and its students. Switching its code off keeps everything.")}
+          forceLabel={tr("Delete anyway")} onForce={() => remove(true)} />
+      ) : (
+        <FormFooter saving={saving} canSave={!!name.trim() && limitValid && datesOk} onSave={save} onClose={onClose} onDelete={group ? () => remove(false) : undefined} error={error}
+          confirmText={tr("Delete this group and its students? This cannot be undone.")} />
+      )}
     </Modal>
   );
 }

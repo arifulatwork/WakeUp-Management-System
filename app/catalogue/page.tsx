@@ -388,7 +388,11 @@ export default function CataloguePage() {
                         </button>
                         {canAdd && <button style={S.small} onClick={() => router.push(`/catalogue/product?category=${encodeURIComponent(c)}`)}>+ {tr("Add product")}</button>}
                         {canEdit && kind === "listed" && <button style={S.small} onClick={() => setRenaming({ from: c, to: c })}>{tr("Rename")}</button>}
-                        {canEdit && kind === "listed" && <button style={S.small} disabled={items.length > 0} title={items.length > 0 ? tr("Some products still use this category. Change their category first.") : undefined} onClick={() => catCall("DELETE", { name: c })}>{tr("Remove")}</button>}
+                        {canEdit && kind === "listed" && <button style={S.small} onClick={() => {
+                          // Super Admin: a category that still has products is removed too; its products move to "General".
+                          if (items.length > 0 && !window.confirm(tr("Remove this category? Its {n} products move to General.", { n: items.length }))) return;
+                          catCall("DELETE", items.length > 0 ? { name: c, force: true } : { name: c });
+                        }}>{tr("Remove")}</button>}
                       </>
                     )}
                   </div>

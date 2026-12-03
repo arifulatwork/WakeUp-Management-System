@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, saveError, toDateInput, fromDateInput } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { Modal, FormFooter, S } from "@/components/ui";
+import { Modal, FormFooter, ForceDeleteBox, S } from "@/components/ui";
 import { useCan } from "@/lib/useSession";
 import { PhotoPicker, VideoPicker } from "@/components/Photos";
 import { houseMediaUrl } from "@/components/HouseMedia";
@@ -27,6 +27,7 @@ export default function HouseEditor({ house, onClose, onSaved }: {
   const { tr, ev } = useI18n();
   const editing = !!house;
   const canDelete = useCan("houses.delete");
+  const [forceAsk, setForceAsk] = useState(false);
   const [name, setName] = useState(house?.name ?? "");
   const [address, setAddress] = useState(house?.address ?? "");
   const [keyStatus, setKeyStatus] = useState(house?.keyStatus ?? "AT_OFFICE");
@@ -100,13 +101,15 @@ export default function HouseEditor({ house, onClose, onSaved }: {
     }
   }
 
-  async function remove() {
+  async function remove(force = false) {
     setSaving(true);
+    setError("");
     try {
-      await api(`/api/houses/${house!.id}`, "DELETE");
+      await api(`/api/houses/${house!.id}${force ? "?force=1" : ""}`, "DELETE");
       onSaved();
     } catch (e: any) {
-      setError(e?.message === "has history"
+      if (e?.message === "has history" && canDelete) setForceAsk(true); // records exist: the Super Admin may still delete everything
+      else setError(e?.message === "has history"
         ? tr("This house has tasks, tickets or requests on record, so it can't be deleted. Archive it instead.")
         : saveError(e, tr));
       setSaving(false);
@@ -241,9 +244,15 @@ export default function HouseEditor({ house, onClose, onSaved }: {
         </div>
       )}
 
-      <FormFooter saving={saving} canSave={!!name.trim() && !!address.trim() && !duplicate} onSave={save} onClose={onClose}
-        onDelete={editing && canDelete ? remove : undefined} error={error}
-        confirmText={tr("Delete this house? This cannot be undone. Houses that already have tasks, tickets or requests can only be archived.")} />
+      {forceAsk ? (
+        <ForceDeleteBox saving={saving} onCancel={() => setForceAsk(false)}
+          message={tr("This house has tasks, tickets or requests on record. Deleting it also deletes all of them. Archiving keeps everything.")}
+          forceLabel={tr("Delete anyway")} onForce={() => remove(true)} />
+      ) : (
+        <FormFooter saving={saving} canSave={!!name.trim() && !!address.trim() && !duplicate} onSave={save} onClose={onClose}
+          onDelete={editing && canDelete ? () => remove(false) : undefined} error={error}
+          confirmText={tr("Delete this house? This cannot be undone. Houses that already have tasks, tickets or requests can only be archived.")} />
+      )}
     </Modal>
   );
 }

@@ -92,6 +92,24 @@ export function FormFooter({ saving, canSave, onSave, onClose, onDelete, error, 
   );
 }
 
+// Shown when a delete was refused because records exist ("has history") and the person is the Super Admin:
+// they may still delete everything, or take the safe alternative (inactive / archive / switch off) when there is one.
+export function ForceDeleteBox({ message, forceLabel, onForce, altLabel, onAlt, onCancel, saving }: {
+  message: string; forceLabel: string; onForce: () => void; altLabel?: string; onAlt?: () => void; onCancel: () => void; saving?: boolean;
+}) {
+  const { tr } = useI18n();
+  return (
+    <div style={{ background: "var(--red-bg)", borderRadius: 10, padding: 12, marginTop: 14 }}>
+      <p style={{ fontSize: 12.5, marginBottom: 10, color: "var(--red)" }}>{message}</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button style={{ ...S.ghost, flex: "1 1 100%" }} disabled={saving} onClick={onCancel}>{tr("Cancel")}</button>
+        {altLabel && onAlt && <button style={{ ...S.ghost, flex: "1 1 100%", borderColor: "var(--ink)" }} disabled={saving} onClick={onAlt}>{altLabel}</button>}
+        <button style={{ ...S.primary, flex: "1 1 100%", background: "var(--red)", opacity: saving ? 0.5 : 1 }} disabled={saving} onClick={onForce}>{forceLabel}</button>
+      </div>
+    </div>
+  );
+}
+
 function useConfirm() {
   const [on, set] = useState(false);
   return { on, set };

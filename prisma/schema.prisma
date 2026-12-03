@@ -44,6 +44,8 @@ model Worker {
   language  String   // e.g. "pt", "en", "es", "fr"
   area      Area
   role      String   @default("worker") // worker | manager | coordinator | admin
+  // false = no longer working here: cannot sign in, is not offered for new jobs, but every record they made stays.
+  active    Boolean  @default(true)
   createdAt DateTime @default(now())
 
   // Only set for manager/coordinator/admin — cleaners and maintenance

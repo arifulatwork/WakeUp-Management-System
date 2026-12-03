@@ -68,6 +68,16 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     data.area = body.area;
   }
 
+  let deactivated = false;
+  if (body.active !== undefined) {
+    if (typeof body.active !== "boolean") return NextResponse.json({ error: "invalid status" }, { status: 400 });
+    if (!body.active && params.id === session.workerId) {
+      return NextResponse.json({ error: "you cannot make your own account inactive" }, { status: 400 });
+    }
+    data.active = body.active;
+    deactivated = body.active === false;
+  }
+
   if (role) {
     const allowed = ["worker", "manager", "coordinator", "admin", "supplier"]; // students are never made here: they join with a group code
     if (!allowed.includes(role)) {
@@ -91,9 +101,19 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
   const before = await db.worker.findUnique({ where: { id: params.id } });
   const worker = await db.worker.update({ where: { id: params.id }, data });
+  if (deactivated && before?.active !== false) {
+    // No longer working here: jobs that are still open go back to "unassigned" and phone alerts stop.
+    // Finished work keeps their name (history is untouched).
+    await db.cleaningTask.updateMany({ where: { assignedWorkerId: params.id, status: { in: ["SCHEDULED", "ASSIGNED", "IN_PROGRESS", "ON_HOLD"] } }, data: { assignedWorkerId: null } });
+    await db.maintenanceTicket.updateMany({ where: { assignedWorkerId: params.id, status: { in: ["OPEN", "ACCEPTED", "IN_PROGRESS"] } }, data: { assignedWorkerId: null } });
+    await db.pushSubscription.deleteMany({ where: { workerId: params.id } });
+  }
   // Names of changed fields only — never the password itself.
-  const changed = Object.keys(data).map((k) => (k === "passwordHash" ? "password" : k === "area" ? "team" : k)).join(",") || "—";
-  if (role && before?.role !== role) {
+  const changed = Object.keys(data).map((k) => (k === "passwordHash" ? "password" : k === "area" ? "team" : k === "active" ? "status" : k)).join(",") || "—";
+  if (body.active !== undefined && before?.active !== body.active) {
+    await logAudit(req, "staff", params.id, body.active ? "activate" : "deactivate",
+      body.active ? "{name} set active again" : "{name} set inactive (no longer working here)", { name: worker.name });
+  } else if (role && before?.role !== role) {
     await logAudit(req, "staff", params.id, "role", "{name}: role {from} → {to}; changed {fields}",
       { name: worker.name, from: before?.role ?? "worker", to: role, fields: changed });
   } else {
@@ -104,9 +124,11 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   return NextResponse.json(safe);
 }
 
-// DELETE /api/workers/:id — admin only. Their jobs go back to "unassigned".
-// Refused if they have reported tickets / material requests, since those
-// records must keep pointing at who raised them (audit trail).
+// DELETE /api/workers/:id — Super Admin only. Their jobs go back to "unassigned".
+// Refused ("has history", 409) if they have reported tickets / material requests / orders, since those
+// records keep pointing at who raised them (audit trail) — set the person inactive instead.
+// ?force=1 (Super Admin, i.e. the only role allowed here): delete anyway. Their tickets, material requests
+// and student requests are deleted with them; orders they created stay and move to the Super Admin who deletes.
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const g = await requirePerm(req, "staff.manage");
   if (g.error) return g.error;
@@ -114,13 +136,25 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   if (session.workerId === params.id) {
     return NextResponse.json({ error: "you cannot delete your own account" }, { status: 400 });
   }
+  const force = req.nextUrl.searchParams.get("force") === "1";
   const history =
     (await db.maintenanceTicket.count({ where: { reportedById: params.id } })) +
     (await db.materialRequest.count({ where: { requestedById: params.id } })) +
     (await db.order.count({ where: { createdById: params.id } })) +
     (await db.studentRequest.count({ where: { studentId: params.id } }));
-  if (history > 0) {
+  if (history > 0 && !force) {
     return NextResponse.json({ error: "has history" }, { status: 409 });
+  }
+  if (history > 0) {
+    // Their reports and requests go; orders are kept (the group still needs its order record) under the Super Admin.
+    await db.maintenanceTicket.deleteMany({ where: { reportedById: params.id } });
+    await db.materialRequest.deleteMany({ where: { requestedById: params.id } });
+    const reqs = await db.studentRequest.findMany({ where: { studentId: params.id }, select: { id: true } });
+    for (const r of reqs) {
+      await db.requestLine.deleteMany({ where: { requestId: r.id } });
+      await db.studentRequest.delete({ where: { id: r.id } });
+    }
+    await db.order.updateMany({ where: { createdById: params.id }, data: { createdById: session.workerId } });
   }
   await db.cleaningTask.updateMany({ where: { assignedWorkerId: params.id }, data: { assignedWorkerId: null } });
   await db.cleaningTask.updateMany({ where: { completedByWorkerId: params.id }, data: { completedByWorkerId: null } });
@@ -129,6 +163,8 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   await db.studentRequest.updateMany({ where: { decidedById: params.id }, data: { decidedById: null } });
   const gone = await db.worker.findUnique({ where: { id: params.id } });
   await db.worker.delete({ where: { id: params.id } });
-  await logAudit(req, "staff", params.id, "delete", "Removed staff member {name}", { name: gone?.name ?? params.id });
+  await logAudit(req, "staff", params.id, "delete",
+    history > 0 ? "Removed staff member {name} together with {n} records" : "Removed staff member {name}",
+    { name: gone?.name ?? params.id, n: history });
   return NextResponse.json({ ok: true });
 }

@@ -13,13 +13,13 @@ import { EmptyNote, LoadError, SearchBox, SkeletonRows, Toolbar, td, th, tableSt
 // The editor is only downloaded the first time someone clicks Add / Edit.
 const StaffEditor = dynamic(() => import("@/components/editors/StaffEditor"), { ssr: false });
 
-type Worker = { id: string; name: string; area: string; role: string; username: string | null; createdAt: string; language?: string };
+type Worker = { id: string; name: string; area: string; role: string; username: string | null; createdAt: string; language?: string; active?: boolean };
 
 const ROLES = ["worker", "manager", "coordinator", "admin", "supplier"];
 
 export default function StaffSection({ selfId }: { selfId?: string }) {
   const { tr, ev, locale, setLang } = useI18n();
-  const { data, error, reload, mutate } = useApiList<Worker[]>("/api/workers", ["worker"]);
+  const { data, error, reload, mutate } = useApiList<Worker[]>("/api/workers?all=1", ["worker"]);
   const toast = useToast();
   const [flashId, setFlashId] = useState<string | null>(null);
   const workers = data ?? [];
@@ -39,12 +39,14 @@ export default function StaffSection({ selfId }: { selfId?: string }) {
   const [credError, setCredError] = useState("");
   const [credSaving, setCredSaving] = useState(false);
 
-  const withLogin = workers.filter((w) => w.username).length;
+  const activeWorkers = workers.filter((w) => w.active !== false);
+  const inactiveCount = workers.length - activeWorkers.length;
+  const withLogin = activeWorkers.filter((w) => w.username).length;
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return workers
-      .filter((w) => (filter === "all" ? true : filter === "nologin" ? !w.username : w.role === filter))
+      .filter((w) => (filter === "all" ? true : filter === "inactive" ? w.active === false : w.active === false ? false : filter === "nologin" ? !w.username : w.role === filter))
       .filter((w) => !q || w.name.toLowerCase().includes(q) || (w.username ?? "").toLowerCase().includes(q))
       .sort((a, b) => {
         const tie = cmpText(a.name, b.name);
@@ -125,15 +127,16 @@ export default function StaffSection({ selfId }: { selfId?: string }) {
     window.location.href = w.area === "CLEANING" ? "/cleaner" : "/maintenance";
   }
 
-  const filterOptions = ["all", ...ROLES, "nologin"];
-  const filterLabel = (o: string) => (o === "all" ? tr("All roles") : o === "nologin" ? tr("Without login") : o === "worker" ? tr("Staff") : ev(o));
+  const filterOptions = ["all", ...ROLES, "nologin", ...(inactiveCount > 0 ? ["inactive"] : [])];
+  const filterLabel = (o: string) => (o === "all" ? tr("All roles") : o === "inactive" ? tr("Inactive") : o === "nologin" ? tr("Without login") : o === "worker" ? tr("Staff") : ev(o));
 
   return (
     <>
       <StatGrid>
-        <StatCard n={data ? workers.length : "…"} label={tr("Staff members")} />
+        <StatCard n={data ? activeWorkers.length : "…"} label={tr("Staff members")} />
         <StatCard n={data ? withLogin : "…"} label={tr("Logins set up")} color="#4F7A26" />
-        <StatCard n={data ? workers.length - withLogin : "…"} label={tr("Without login")} color={data && workers.length - withLogin > 0 ? "#D98A33" : undefined} />
+        <StatCard n={data ? activeWorkers.length - withLogin : "…"} label={tr("Without login")} color={data && activeWorkers.length - withLogin > 0 ? "#D98A33" : undefined} />
+        {inactiveCount > 0 && <StatCard n={inactiveCount} label={tr("Inactive")} />}
       </StatGrid>
 
       <PanelCard
@@ -165,9 +168,10 @@ export default function StaffSection({ selfId }: { selfId?: string }) {
                 {rows.map((w) => {
                   const isMe = w.id === selfId;
                   return (
-                    <tr key={w.id} style={flashId === w.id ? { background: "var(--green-bg)" } : undefined}>
+                    <tr key={w.id} style={{ ...(flashId === w.id ? { background: "var(--green-bg)" } : {}), ...(w.active === false ? { opacity: 0.55 } : {}) }}>
                       <td style={td}>
                         {w.name}
+                        {w.active === false && <span style={{ marginLeft: 6, fontSize: 10.5, padding: "2px 7px", borderRadius: 999, background: "#EEE", color: "var(--ink-soft)" }}>{tr("Inactive")}</span>}
                         {isMe && <span style={{ marginLeft: 6, fontSize: 11, color: "var(--ink-soft)" }}>({tr("You")})</span>}
                       </td>
                       <td style={td}>{ev(w.area)}</td>
@@ -196,7 +200,7 @@ export default function StaffSection({ selfId }: { selfId?: string }) {
                         )}
                       </td>
                       <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>
-                        {w.role === "worker" && <button style={{ ...S.small, marginRight: 6 }} onClick={() => openApp(w)}>{tr("Open app")}</button>}
+                        {w.role === "worker" && w.active !== false && <button style={{ ...S.small, marginRight: 6 }} onClick={() => openApp(w)}>{tr("Open app")}</button>}
                         <button style={S.small} onClick={() => setStaffEd({ worker: w as EdStaff })}>{tr("Edit")}</button>
                       </td>
                     </tr>

@@ -21,6 +21,7 @@ export async function currentSession(req: NextRequest): Promise<FullSession | nu
   // (role change, rename, delete), so a demotion still applies on the very next request.
   const worker = await cachedValue<any>(`worker:${session.workerId}`, ["worker"], () => db.worker.findUnique({ where: { id: session.workerId } }));
   if (!worker) return null;
+  if (worker.active === false) return null; // set inactive by the Super Admin: signed out on the very next request
   // A student is only "in" while their group exists and its code is switched on: when the coordinator
   // turns the code off (or the group is deleted) every student of the group is signed out at once.
   if (worker.role === "student") {

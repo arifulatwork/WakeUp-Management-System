@@ -44,7 +44,12 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const s = await db.worker.findUnique({ where: { id: sid } });
   if (!s || s.role !== "student" || s.groupId !== params.id) return jerr("student not found", 404);
   const reqs = await db.studentRequest.findMany({ where: { studentId: s.id } });
-  if (reqs.some((r: any) => r.status === "APPROVED")) return jerr("has history", 409); // approved requests stay on record
+  // Approved requests stay on record — unless the Super Admin explicitly forces the removal (?force=1).
+  const force = req.nextUrl.searchParams.get("force") === "1";
+  if (reqs.some((r: any) => r.status === "APPROVED")) {
+    if (!force) return jerr("has history", 409);
+    if (a.me?.role !== "admin") return jerr("forbidden", 403); // coordinators never force
+  }
   for (const r of reqs) {
     await db.requestLine.deleteMany({ where: { requestId: r.id } });
     await db.studentRequest.delete({ where: { id: r.id } });

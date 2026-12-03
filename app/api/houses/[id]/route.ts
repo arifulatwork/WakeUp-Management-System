@@ -84,8 +84,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   }
 }
 
-// DELETE /api/houses/:id — Super Admin only. Refused while the house still has jobs / issues /
-// material requests on record (they must keep pointing at a real house).
+// DELETE /api/houses/:id — Super Admin only. Refused ("has history") while the house still has jobs / issues /
+// material requests on record (archive it instead).
+// ?force=1 (Super Admin): delete the house AND its jobs, issues and material requests. Groups living there just lose the house.
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const g = await requirePerm(req, "houses.delete");
   if (g.error) return g.error;
@@ -95,10 +96,17 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
     (await db.cleaningTask.count({ where: { houseId: params.id } })) +
     (await db.maintenanceTicket.count({ where: { houseId: params.id } })) +
     (await db.materialRequest.count({ where: { houseId: params.id } }));
-  if (history > 0) return NextResponse.json({ error: "has history" }, { status: 409 });
+  const force = req.nextUrl.searchParams.get("force") === "1";
+  if (history > 0 && !force) return NextResponse.json({ error: "has history" }, { status: 409 });
+  if (history > 0) {
+    await db.cleaningTask.deleteMany({ where: { houseId: params.id } });
+    await db.maintenanceTicket.deleteMany({ where: { houseId: params.id } });
+    await db.materialRequest.deleteMany({ where: { houseId: params.id } });
+  }
   await db.houseRoomPhoto.deleteMany({ where: { houseId: params.id } });
   await db.houseMedia.deleteMany({ where: { houseId: params.id } });
   await db.house.delete({ where: { id: params.id } });
-  await logAudit(req, "house", params.id, "delete", "Deleted house {name}", { name: house.name });
+  await logAudit(req, "house", params.id, "delete",
+    history > 0 ? "Deleted house {name} and its {n} jobs, issues and requests" : "Deleted house {name}", { name: house.name, n: history });
   return NextResponse.json({ ok: true });
 }

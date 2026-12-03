@@ -68,7 +68,8 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json(await payload());
 }
 
-// DELETE /api/categories — admin removes { name }. Refused while products still use it.
+// DELETE /api/categories — admin removes { name }. Refused ("in use") while products still use it.
+// { force: true } (Super Admin): the products move to "General" first, then the category is deleted — no product is lost.
 export async function DELETE(req: NextRequest) {
   const g = await requirePerm(req, "catalogue.manage");
   if (g.error) return g.error;
@@ -76,7 +77,11 @@ export async function DELETE(req: NextRequest) {
   const name = clean(b.name);
   if (name === GENERAL) return jerr("forbidden", 403);
   if (!(await db.category.count({ where: { name } }))) return jerr("not found", 404);
-  if ((await db.product.count({ where: { category: name } })) > 0) return jerr("in use", 409);
+  if ((await db.product.count({ where: { category: name } })) > 0) {
+    if (b.force !== true) return jerr("in use", 409);
+    await db.category.upsert({ where: { name: GENERAL }, update: {}, create: { name: GENERAL } });
+    await db.product.updateMany({ where: { category: name }, data: { category: GENERAL } });
+  }
   try { await db.category.delete({ where: { name } }); }
   catch (e: any) { if (e?.code === "P2003") return jerr("in use", 409); throw e; } // a product was added a moment ago
   await logged(req);

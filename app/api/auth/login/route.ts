@@ -44,6 +44,9 @@ export async function POST(req: NextRequest) {
   const ok = await bcrypt.compare(password, worker.passwordHash);
   if (!ok) return fail();
   fails.delete(key);
+  if (worker.active === false) {
+    return NextResponse.json({ error: "account inactive" }, { status: 403 }); // only said after the right password
+  }
 
   const token = await createSession({ workerId: worker.id, name: worker.name, role: worker.role });
 

@@ -86,7 +86,8 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   return NextResponse.json({ ok: true });
 }
 
-// DELETE /api/groups/:id — admin. Refused when the group already has requests or orders (history); switch its code off instead.
+// DELETE /api/groups/:id — admin. Refused ("has history") when the group already has requests or orders; switch its code off instead.
+// ?force=1 (Super Admin, the only role allowed here): delete the group with its requests, orders and students.
 export async function DELETE(req: NextRequest, { params }: { params: { id: string } }) {
   const me = await currentSession(req);
   if (!me) return jerr("sign in required", 401);
@@ -94,7 +95,14 @@ export async function DELETE(req: NextRequest, { params }: { params: { id: strin
   const group = await db.group.findUnique({ where: { id: params.id } });
   if (!group) return jerr("not found", 404);
   const history = (await db.studentRequest.count({ where: { groupId: group.id } })) + (await db.order.count({ where: { groupId: group.id } }));
-  if (history > 0) return jerr("has history", 409);
+  const force = req.nextUrl.searchParams.get("force") === "1";
+  if (history > 0 && !force) return jerr("has history", 409);
+  if (history > 0) {
+    await db.orderLine.deleteMany({ where: { order: { groupId: group.id } } });
+    await db.order.deleteMany({ where: { groupId: group.id } });
+    await db.requestLine.deleteMany({ where: { request: { groupId: group.id } } });
+    await db.studentRequest.deleteMany({ where: { groupId: group.id } });
+  }
   await db.worker.deleteMany({ where: { groupId: group.id, role: "student" } });
   await db.group.delete({ where: { id: group.id } });
   await logAudit(req, "group", group.id, "delete", "Deleted group {name}", { name: group.name });

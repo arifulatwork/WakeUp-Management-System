@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { api, saveError } from "@/lib/api";
 import { LANGS, useI18n } from "@/lib/i18n";
-import { Modal, Pills, FormFooter, S } from "@/components/ui";
+import { Modal, Pills, FormFooter, ForceDeleteBox, S } from "@/components/ui";
+import { useSession } from "@/lib/useSession";
 
-export type EdStaff = { id: string; name: string; area: string; language?: string; role: string; username?: string | null };
+export type EdStaff = { id: string; name: string; area: string; language?: string; role: string; username?: string | null; active?: boolean };
 
 // Admin: add a staff member (with their login), or edit name / team / language / password, or remove them.
 export default function StaffEditor({ worker, selfId, onClose, onSaved }: {
@@ -19,21 +20,25 @@ export default function StaffEditor({ worker, selfId, onClose, onSaved }: {
   const [language, setLanguage] = useState(worker?.language ?? "pt");
   const [username, setUsername] = useState(worker?.username ?? "");
   const [password, setPassword] = useState("");
+  const [active, setActive] = useState(worker?.active !== false); // inactive = no longer working here: no login, not offered for jobs, history kept
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [forceAsk, setForceAsk] = useState(false); // delete refused because of records: the Super Admin is offered the choice
 
   // Everyone signs in, so a new person needs a username and a password (min. 8 characters).
   // When editing, leave the password empty to keep the current one.
   const hasLogin = !!worker?.username;
   const pwOk = editing ? password === "" || password.length >= 8 : password.length >= 8;
   const userOk = !!username.trim();
+  const isSuperAdmin = useSession()?.role === "admin"; // only the Super Admin reaches this editor, but the server decides
+  const isSelf = !!worker && worker.id === selfId;
 
   async function save() {
     setSaving(true);
     setError("");
     try {
       if (editing) {
-        await api(`/api/workers/${worker!.id}`, "PATCH", { name, area, language });
+        await api(`/api/workers/${worker!.id}`, "PATCH", { name, area, language, ...(!isSelf && active !== (worker!.active !== false) ? { active } : {}) });
         if (password) await api("/api/auth/register", "POST", { workerId: worker!.id, username: username.trim(), password });
       } else {
         await api("/api/workers", "POST", { name: name.trim(), area, role, language, username: username.trim(), password });
@@ -45,13 +50,30 @@ export default function StaffEditor({ worker, selfId, onClose, onSaved }: {
     }
   }
 
-  async function remove() {
+  async function remove(force = false) {
     setSaving(true);
+    setError("");
     try {
-      await api(`/api/workers/${worker!.id}`, "DELETE");
+      await api(`/api/workers/${worker!.id}${force ? "?force=1" : ""}`, "DELETE");
       onSaved();
     } catch (e: any) {
-      setError(e.message === "has history" ? tr("This person has reports on record, so they can't be deleted.") : saveError(e, tr));
+      if (e.message === "has history") {
+        // Records exist: the Super Admin may delete anyway (or set the person inactive); the server refuses everyone else.
+        if (isSuperAdmin) setForceAsk(true);
+        else setError(tr("This person has reports on record, so they can't be deleted."));
+      } else setError(saveError(e, tr));
+      setSaving(false);
+    }
+  }
+
+  // The safe alternative to deleting: keep every record, just stop the person from signing in / receiving jobs.
+  async function setInactive() {
+    setSaving(true);
+    try {
+      await api(`/api/workers/${worker!.id}`, "PATCH", { active: false });
+      onSaved();
+    } catch (e: any) {
+      setError(saveError(e, tr));
       setSaving(false);
     }
   }
@@ -87,9 +109,28 @@ export default function StaffEditor({ worker, selfId, onClose, onSaved }: {
         autoComplete="new-password" />
       <p style={{ fontSize: 11.5, color: "var(--ink-soft)", margin: "-6px 0 10px" }}>{tr("At least 8 characters.")}</p>
 
-      <FormFooter saving={saving} canSave={!!name.trim() && userOk && pwOk} onSave={save} onClose={onClose}
-        onDelete={editing && worker!.id !== selfId ? remove : undefined} error={error}
-        confirmText={tr("Remove this person? Their jobs will become unassigned.")} />
+      {editing && !isSelf && (
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14, fontSize: 13, cursor: "pointer" }}>
+          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <span>
+            {tr("Active staff member")}
+            <span style={{ display: "block", fontSize: 11.5, color: "var(--ink-soft)" }}>
+              {tr("Untick when this person no longer works here: they can't sign in and no new jobs go to them. Everything they did stays on record.")}
+            </span>
+          </span>
+        </label>
+      )}
+
+      {forceAsk ? (
+        <ForceDeleteBox saving={saving} onCancel={() => setForceAsk(false)}
+          message={tr("This person has records (reports, requests or orders). Deleting them also deletes their reports and requests. Setting them inactive keeps everything.")}
+          altLabel={active ? tr("Set inactive instead") : undefined} onAlt={active ? setInactive : undefined}
+          forceLabel={tr("Delete anyway")} onForce={() => remove(true)} />
+      ) : (
+        <FormFooter saving={saving} canSave={!!name.trim() && userOk && pwOk} onSave={save} onClose={onClose}
+          onDelete={editing && !isSelf ? () => remove(false) : undefined} error={error}
+          confirmText={tr("Remove this person? Their jobs will become unassigned.")} />
+      )}
     </Modal>
   );
 }

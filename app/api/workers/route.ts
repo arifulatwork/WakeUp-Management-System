@@ -8,11 +8,15 @@ import { cachedJson } from "@/lib/serverCache";
 // GET /api/workers — the staff list (never includes password hashes).
 // Signed-in users only (middleware). One-person reads live in /api/workers/[id].
 // Answered from memory until the Worker table is written to (lib/serverCache.ts).
+// Inactive staff are left out (so they are never offered for a job) unless ?all=1 — the Staff & Roles screen.
 export async function GET(req: NextRequest) {
-  return cachedJson(req, "workers:list", ["worker"], async () => {
+  const all = req.nextUrl.searchParams.get("all") === "1";
+  return cachedJson(req, all ? "workers:list:all" : "workers:list", ["worker"], async () => {
     const workers = await db.worker.findMany({ orderBy: { name: "asc" } });
     // Students (group-code sign-in) are not staff: they are listed per group on the Groups & Orders screen.
-    return workers.filter((w: any) => w.role !== "student").map(({ passwordHash, ...safe }: any) => safe);
+    return workers
+      .filter((w: any) => w.role !== "student" && (all || w.active !== false))
+      .map(({ passwordHash, ...safe }: any) => safe);
   });
 }
 
